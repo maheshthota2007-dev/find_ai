@@ -1,0 +1,6 @@
+{
+  "name": "FindIt AI",
+  "description": "Autonomous multi-agent lost and found ecosystem with multimodal computer vision, semantic matching, verified ownership workflows, and real-time recovery coordination.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
