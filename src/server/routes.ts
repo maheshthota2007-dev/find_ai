@@ -4,11 +4,12 @@ import crypto from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   getSupabaseAdmin,
+  getSupabaseJwksUrl,
+  getSupabasePublishableKey,
+  getSupabaseSecretKey,
+  getSupabaseUrl,
   requireAdmin,
   requireAuth,
-  SUPABASE_JWKS_URL,
-  SUPABASE_PUBLISHABLE_KEY,
-  SUPABASE_URL,
   type AuthenticatedRequest,
 } from './supabase.ts';
 import {
@@ -98,11 +99,13 @@ export function createApiRouter(): express.Router {
 
   // Public runtime configuration (never includes secret keys)
   router.get('/config', (_req, res) => {
+    const supabaseUrl = getSupabaseUrl();
+    const supabasePublishableKey = getSupabasePublishableKey();
     res.json({
-      supabaseUrl: SUPABASE_URL,
-      supabasePublishableKey: SUPABASE_PUBLISHABLE_KEY,
-      jwksUrl: SUPABASE_JWKS_URL,
-      supabaseConfigured: Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY),
+      supabaseUrl,
+      supabasePublishableKey,
+      jwksUrl: getSupabaseJwksUrl(),
+      supabaseConfigured: Boolean(supabaseUrl && supabasePublishableKey),
       supabaseAdminConfigured: Boolean(getSupabaseAdmin()),
       aiConfigured: isGeminiConfigured(),
       googleMapsConfigured: Boolean(process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY),
@@ -137,13 +140,18 @@ export function createApiRouter(): express.Router {
 
   // Honest independent diagnostics endpoint
   router.get('/health', async (_req, res) => {
+    const supabaseUrl = getSupabaseUrl();
+    const supabasePublishableKey = getSupabasePublishableKey();
+    const supabaseSecretKey = getSupabaseSecretKey();
+    const supabaseJwksUrl = getSupabaseJwksUrl();
+
     const missingEnvVars: string[] = [];
-    if (!SUPABASE_PUBLISHABLE_KEY) missingEnvVars.push('VITE_SUPABASE_PUBLISHABLE_KEY / SUPABASE_PUBLISHABLE_KEY');
-    if (!process.env.SUPABASE_SECRET_KEY) missingEnvVars.push('SUPABASE_SECRET_KEY');
+    if (!supabasePublishableKey) missingEnvVars.push('VITE_SUPABASE_PUBLISHABLE_KEY / SUPABASE_PUBLISHABLE_KEY');
+    if (!supabaseSecretKey) missingEnvVars.push('SUPABASE_SECRET_KEY');
     if (!isGeminiConfigured()) missingEnvVars.push('GEMINI_API_KEY');
 
-    const supabaseUrlConfigured = Boolean(SUPABASE_URL);
-    const supabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+    const supabaseUrlConfigured = Boolean(supabaseUrl);
+    const supabaseConfigured = Boolean(supabaseUrl && supabasePublishableKey);
     const admin = getSupabaseAdmin();
     const supabaseAdminConfigured = Boolean(admin);
 
@@ -151,7 +159,7 @@ export function createApiRouter(): express.Router {
     const geminiHealth = await verifyGeminiConnection();
 
     // 1. Verify Supabase Auth availability and OAuth provider settings independently
-    const baseSupabaseUrl = SUPABASE_URL.replace(/\/$/, '');
+    const baseSupabaseUrl = supabaseUrl.replace(/\/$/, '');
     const oauthCallbackUrl = `${baseSupabaseUrl}/auth/v1/callback`;
     let authReachable = false;
     let authError: string | null = null;
@@ -160,15 +168,15 @@ export function createApiRouter(): express.Router {
 
     try {
       const headers: Record<string, string> = {};
-      if (SUPABASE_PUBLISHABLE_KEY) {
-        headers.apikey = SUPABASE_PUBLISHABLE_KEY;
+      if (supabasePublishableKey) {
+        headers.apikey = supabasePublishableKey;
       }
       const [authRes, settingsRes] = await Promise.all([
         fetch(`${baseSupabaseUrl}/auth/v1/health`, {
           headers,
           signal: AbortSignal.timeout(4000),
         }),
-        SUPABASE_PUBLISHABLE_KEY
+        supabasePublishableKey
           ? fetch(`${baseSupabaseUrl}/auth/v1/settings`, {
               headers,
               signal: AbortSignal.timeout(4000),
@@ -180,7 +188,7 @@ export function createApiRouter(): express.Router {
         authReachable = true;
       } else {
         // Fallback: check JWKS endpoint reachability
-        const jwksRes = await fetch(SUPABASE_JWKS_URL, { signal: AbortSignal.timeout(4000) });
+        const jwksRes = await fetch(supabaseJwksUrl, { signal: AbortSignal.timeout(4000) });
         if (jwksRes.ok) {
           authReachable = true;
         } else {
@@ -196,7 +204,7 @@ export function createApiRouter(): express.Router {
         if (!googleOAuthEnabled) {
           googleOAuthError = 'Unsupported provider: Google OAuth is disabled in Supabase Auth Providers';
         }
-      } else if (!SUPABASE_PUBLISHABLE_KEY) {
+      } else if (!supabasePublishableKey) {
         googleOAuthError = 'Publishable key required to inspect Supabase Auth provider settings';
       } else {
         googleOAuthError = settingsRes
@@ -290,14 +298,14 @@ export function createApiRouter(): express.Router {
           rlsError = `${rpcErr.code || 'RPC_ERROR'}: ${rpcErr.message}`;
         }
         // Fallback probe: test if anon key is blocked from reading private profiles table
-        if (SUPABASE_PUBLISHABLE_KEY) {
+        if (supabasePublishableKey) {
           try {
             const probeRes = await fetch(
-              `${SUPABASE_URL.replace(/\/$/, '')}/rest/v1/profiles?select=id&limit=1`,
+              `${baseSupabaseUrl}/rest/v1/profiles?select=id&limit=1`,
               {
                 headers: {
-                  apikey: SUPABASE_PUBLISHABLE_KEY,
-                  Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+                  apikey: supabasePublishableKey,
+                  Authorization: `Bearer ${supabasePublishableKey}`,
                 },
                 signal: AbortSignal.timeout(4000),
               },

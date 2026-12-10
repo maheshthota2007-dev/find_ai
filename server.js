@@ -1,10 +1,22 @@
-// server.ts
+// src/server/loadEnv.ts
 import dotenv from "dotenv";
 import fs from "fs";
-import express2 from "express";
-import http from "http";
 import path from "path";
 import { fileURLToPath } from "url";
+var __dirname = path.dirname(fileURLToPath(import.meta.url));
+var rootDir = fs.existsSync(path.resolve(__dirname, "package.json")) ? __dirname : path.resolve(__dirname, "..", "..");
+for (const envFile of [".env", ".env.local"]) {
+  const fullPath = path.resolve(rootDir, envFile);
+  if (fs.existsSync(fullPath)) {
+    dotenv.config({ path: fullPath, override: false });
+  }
+}
+
+// server.ts
+import express2 from "express";
+import http from "http";
+import path2 from "path";
+import { fileURLToPath as fileURLToPath2 } from "url";
 
 // src/server/routes.ts
 import express from "express";
@@ -14,18 +26,30 @@ import crypto2 from "crypto";
 // src/server/supabase.ts
 import { createClient } from "@supabase/supabase-js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-var SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://agcuyzyrwagbxbsgxsqk.supabase.co";
-var SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
-var SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
-var SUPABASE_JWKS_URL = process.env.SUPABASE_JWKS_URL || `${SUPABASE_URL.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`;
+function getSupabaseUrl() {
+  return process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://agcuyzyrwagbxbsgxsqk.supabase.co";
+}
+function getSupabasePublishableKey() {
+  return process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
+}
+function getSupabaseSecretKey() {
+  return process.env.SUPABASE_SECRET_KEY || "";
+}
+function getSupabaseJwksUrl() {
+  return process.env.SUPABASE_JWKS_URL || `${getSupabaseUrl().replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`;
+}
 var adminClient = null;
+var adminKeyUsed = "";
 var jwksSet = null;
 function getSupabaseAdmin() {
-  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+  const url = getSupabaseUrl();
+  const secretKey = getSupabaseSecretKey();
+  if (!url || !secretKey) {
     return null;
   }
-  if (!adminClient) {
-    adminClient = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+  if (!adminClient || adminKeyUsed !== secretKey) {
+    adminKeyUsed = secretKey;
+    adminClient = createClient(url, secretKey, {
       auth: {
         autoRefreshToken: false,
         persistSession: false
@@ -36,7 +60,7 @@ function getSupabaseAdmin() {
 }
 function getJwks() {
   if (!jwksSet) {
-    jwksSet = createRemoteJWKSet(new URL(SUPABASE_JWKS_URL));
+    jwksSet = createRemoteJWKSet(new URL(getSupabaseJwksUrl()));
   }
   return jwksSet;
 }
@@ -53,7 +77,7 @@ async function verifySupabaseBearer(authHeader) {
   let userMetadata = {};
   try {
     const { payload } = await jwtVerify(token, getJwks(), {
-      issuer: `${SUPABASE_URL.replace(/\/$/, "")}/auth/v1`
+      issuer: `${getSupabaseUrl().replace(/\/$/, "")}/auth/v1`
     });
     if (typeof payload.sub === "string") {
       userId = payload.sub;
@@ -1744,11 +1768,13 @@ async function attachSignedUrls(admin, images) {
 function createApiRouter() {
   const router = express.Router();
   router.get("/config", (_req, res) => {
+    const supabaseUrl = getSupabaseUrl();
+    const supabasePublishableKey = getSupabasePublishableKey();
     res.json({
-      supabaseUrl: SUPABASE_URL,
-      supabasePublishableKey: SUPABASE_PUBLISHABLE_KEY,
-      jwksUrl: SUPABASE_JWKS_URL,
-      supabaseConfigured: Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY),
+      supabaseUrl,
+      supabasePublishableKey,
+      jwksUrl: getSupabaseJwksUrl(),
+      supabaseConfigured: Boolean(supabaseUrl && supabasePublishableKey),
       supabaseAdminConfigured: Boolean(getSupabaseAdmin()),
       aiConfigured: isGeminiConfigured(),
       googleMapsConfigured: Boolean(process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY),
@@ -1775,16 +1801,20 @@ function createApiRouter() {
     res.json({ organizations: data, fromDatabase: true });
   });
   router.get("/health", async (_req, res) => {
+    const supabaseUrl = getSupabaseUrl();
+    const supabasePublishableKey = getSupabasePublishableKey();
+    const supabaseSecretKey = getSupabaseSecretKey();
+    const supabaseJwksUrl = getSupabaseJwksUrl();
     const missingEnvVars = [];
-    if (!SUPABASE_PUBLISHABLE_KEY) missingEnvVars.push("VITE_SUPABASE_PUBLISHABLE_KEY / SUPABASE_PUBLISHABLE_KEY");
-    if (!process.env.SUPABASE_SECRET_KEY) missingEnvVars.push("SUPABASE_SECRET_KEY");
+    if (!supabasePublishableKey) missingEnvVars.push("VITE_SUPABASE_PUBLISHABLE_KEY / SUPABASE_PUBLISHABLE_KEY");
+    if (!supabaseSecretKey) missingEnvVars.push("SUPABASE_SECRET_KEY");
     if (!isGeminiConfigured()) missingEnvVars.push("GEMINI_API_KEY");
-    const supabaseUrlConfigured = Boolean(SUPABASE_URL);
-    const supabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+    const supabaseUrlConfigured = Boolean(supabaseUrl);
+    const supabaseConfigured = Boolean(supabaseUrl && supabasePublishableKey);
     const admin = getSupabaseAdmin();
     const supabaseAdminConfigured = Boolean(admin);
     const geminiHealth = await verifyGeminiConnection();
-    const baseSupabaseUrl = SUPABASE_URL.replace(/\/$/, "");
+    const baseSupabaseUrl = supabaseUrl.replace(/\/$/, "");
     const oauthCallbackUrl = `${baseSupabaseUrl}/auth/v1/callback`;
     let authReachable = false;
     let authError = null;
@@ -1792,15 +1822,15 @@ function createApiRouter() {
     let googleOAuthError = null;
     try {
       const headers = {};
-      if (SUPABASE_PUBLISHABLE_KEY) {
-        headers.apikey = SUPABASE_PUBLISHABLE_KEY;
+      if (supabasePublishableKey) {
+        headers.apikey = supabasePublishableKey;
       }
       const [authRes, settingsRes] = await Promise.all([
         fetch(`${baseSupabaseUrl}/auth/v1/health`, {
           headers,
           signal: AbortSignal.timeout(4e3)
         }),
-        SUPABASE_PUBLISHABLE_KEY ? fetch(`${baseSupabaseUrl}/auth/v1/settings`, {
+        supabasePublishableKey ? fetch(`${baseSupabaseUrl}/auth/v1/settings`, {
           headers,
           signal: AbortSignal.timeout(4e3)
         }).catch(() => null) : Promise.resolve(null)
@@ -1808,7 +1838,7 @@ function createApiRouter() {
       if (authRes.ok) {
         authReachable = true;
       } else {
-        const jwksRes = await fetch(SUPABASE_JWKS_URL, { signal: AbortSignal.timeout(4e3) });
+        const jwksRes = await fetch(supabaseJwksUrl, { signal: AbortSignal.timeout(4e3) });
         if (jwksRes.ok) {
           authReachable = true;
         } else {
@@ -1821,7 +1851,7 @@ function createApiRouter() {
         if (!googleOAuthEnabled) {
           googleOAuthError = "Unsupported provider: Google OAuth is disabled in Supabase Auth Providers";
         }
-      } else if (!SUPABASE_PUBLISHABLE_KEY) {
+      } else if (!supabasePublishableKey) {
         googleOAuthError = "Publishable key required to inspect Supabase Auth provider settings";
       } else {
         googleOAuthError = settingsRes ? `Auth settings returned HTTP ${settingsRes.status}` : "Unable to query Supabase Auth provider settings";
@@ -1897,14 +1927,14 @@ function createApiRouter() {
         if (rpcErr) {
           rlsError = `${rpcErr.code || "RPC_ERROR"}: ${rpcErr.message}`;
         }
-        if (SUPABASE_PUBLISHABLE_KEY) {
+        if (supabasePublishableKey) {
           try {
             const probeRes = await fetch(
-              `${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/profiles?select=id&limit=1`,
+              `${baseSupabaseUrl}/rest/v1/profiles?select=id&limit=1`,
               {
                 headers: {
-                  apikey: SUPABASE_PUBLISHABLE_KEY,
-                  Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+                  apikey: supabasePublishableKey,
+                  Authorization: `Bearer ${supabasePublishableKey}`
                 },
                 signal: AbortSignal.timeout(4e3)
               }
@@ -3460,13 +3490,7 @@ function createApiRouter() {
 }
 
 // server.ts
-var __dirname = path.dirname(fileURLToPath(import.meta.url));
-for (const envFile of [".env", ".env.local"]) {
-  const fullPath = path.resolve(__dirname, envFile);
-  if (fs.existsSync(fullPath)) {
-    dotenv.config({ path: fullPath, override: false });
-  }
-}
+var __dirname2 = path2.dirname(fileURLToPath2(import.meta.url));
 var PORT = Number(process.env.PORT || 3e3);
 var isProduction = process.env.NODE_ENV === "production";
 async function startServer() {
@@ -3494,10 +3518,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, "dist");
+    const distDir = path2.resolve(__dirname2, "dist");
     app.use(express2.static(distDir));
     app.get("*", (_req, res) => {
-      res.sendFile(path.join(distDir, "index.html"));
+      res.sendFile(path2.join(distDir, "index.html"));
     });
   }
   httpServer.listen(PORT, "0.0.0.0", () => {

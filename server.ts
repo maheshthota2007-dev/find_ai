@@ -1,5 +1,4 @@
-import dotenv from 'dotenv';
-import fs from 'fs';
+import './src/server/loadEnv.ts';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -7,13 +6,6 @@ import { fileURLToPath } from 'url';
 import { createApiRouter } from './src/server/routes.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Load .env and .env.local if present (without overriding platform/host secrets)
-for (const envFile of ['.env', '.env.local']) {
-  const fullPath = path.resolve(__dirname, envFile);
-  if (fs.existsSync(fullPath)) {
-    dotenv.config({ path: fullPath, override: false });
-  }
-}
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 

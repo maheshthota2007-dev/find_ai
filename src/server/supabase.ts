@@ -3,31 +3,46 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserRole } from '../types/domain.ts';
 
-export const SUPABASE_URL =
-  process.env.SUPABASE_URL ||
-  process.env.VITE_SUPABASE_URL ||
-  'https://agcuyzyrwagbxbsgxsqk.supabase.co';
+export function getSupabaseUrl(): string {
+  return (
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    'https://agcuyzyrwagbxbsgxsqk.supabase.co'
+  );
+}
 
-export const SUPABASE_PUBLISHABLE_KEY =
-  process.env.SUPABASE_PUBLISHABLE_KEY ||
-  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  '';
+export function getSupabasePublishableKey(): string {
+  return (
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    ''
+  );
+}
 
-export const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
+export function getSupabaseSecretKey(): string {
+  return process.env.SUPABASE_SECRET_KEY || '';
+}
 
-export const SUPABASE_JWKS_URL =
-  process.env.SUPABASE_JWKS_URL ||
-  `${SUPABASE_URL.replace(/\/$/, '')}/auth/v1/.well-known/jwks.json`;
+export function getSupabaseJwksUrl(): string {
+  return (
+    process.env.SUPABASE_JWKS_URL ||
+    `${getSupabaseUrl().replace(/\/$/, '')}/auth/v1/.well-known/jwks.json`
+  );
+}
 
 let adminClient: SupabaseClient | null = null;
+let adminKeyUsed = '';
 let jwksSet: ReturnType<typeof createRemoteJWKSet> | null = null;
 
 export function getSupabaseAdmin(): SupabaseClient | null {
-  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+  const url = getSupabaseUrl();
+  const secretKey = getSupabaseSecretKey();
+  if (!url || !secretKey) {
     return null;
   }
-  if (!adminClient) {
-    adminClient = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+  if (!adminClient || adminKeyUsed !== secretKey) {
+    adminKeyUsed = secretKey;
+    adminClient = createClient(url, secretKey, {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
@@ -39,7 +54,7 @@ export function getSupabaseAdmin(): SupabaseClient | null {
 
 function getJwks() {
   if (!jwksSet) {
-    jwksSet = createRemoteJWKSet(new URL(SUPABASE_JWKS_URL));
+    jwksSet = createRemoteJWKSet(new URL(getSupabaseJwksUrl()));
   }
   return jwksSet;
 }
@@ -71,7 +86,7 @@ export async function verifySupabaseBearer(authHeader?: string): Promise<AuthUse
   // Primary verification: Supabase JWKS asymmetric verification
   try {
     const { payload } = await jwtVerify(token, getJwks(), {
-      issuer: `${SUPABASE_URL.replace(/\/$/, '')}/auth/v1`,
+      issuer: `${getSupabaseUrl().replace(/\/$/, '')}/auth/v1`,
     });
     if (typeof payload.sub === 'string') {
       userId = payload.sub;
