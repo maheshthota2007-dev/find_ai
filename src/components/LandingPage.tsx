@@ -3,21 +3,27 @@ import { motion } from 'motion/react';
 import {
   ArrowRight,
   ChevronDown,
+  Compass,
+  Cpu,
   Lock,
   MapPin,
   Moon,
   QrCode,
   ScanEye,
+  Search,
   ShieldCheck,
   Sparkles,
   Sun,
+  Wrench,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 
+export type LandingTargetTab = 'dashboard' | 'visual-search' | 'report-lost' | 'discover';
+
 interface LandingPageProps {
-  onNavigateAuth: (mode?: 'signin' | 'signup') => void;
-  onNavigateApp: () => void;
+  onNavigateAuth: (mode?: 'signin' | 'signup', targetTab?: LandingTargetTab) => void;
+  onNavigateApp: (targetTab?: LandingTargetTab) => void;
   onOpenSetupGuide: () => void;
 }
 
@@ -32,21 +38,55 @@ interface PublicMetrics {
 const FAQS = [
   {
     q: 'How does FindIt AI prevent false or fraudulent ownership claims?',
-    a: 'A high AI match score never releases an item automatically. Agent 3 generates blind verification questions from private attributes hidden from claimants, scores responses without exposing ground-truth facts, and escalates high-value or borderline claims to campus administrators before issuing a QR handover code.',
+    a: 'A high AI match score never releases an item automatically. The Ownership Verification Agent generates blind questions from private attributes hidden from claimants, scores responses without exposing ground-truth facts, and escalates high-value or borderline claims to administrators before issuing a QR handover code.',
   },
   {
     q: 'Are uploaded photos and ID card details kept private?',
-    a: 'Yes. All images are stored in private Supabase Storage buckets with MIME and binary signature checks, accessed only via short-lived signed URLs for authorized participants. OCR outputs automatically redact sensitive numbers, emails, and ID digits.',
+    a: 'Yes. All images are uploaded into private Supabase Storage buckets with MIME and binary signature validation, served only via short-lived signed URLs to authorized users. OCR summaries redact sensitive numbers, emails, and IDs.',
   },
   {
     q: 'What happens if an item is missing a photograph?',
-    a: 'Our multi-factor matching engine dynamically normalizes weights across available signals (description semantics, category, campus zone proximity, and time compatibility) and explicitly discloses any missing signals in the match breakdown.',
+    a: 'Our multi-factor matching engine dynamically normalizes weights across available signals (description semantics, category, campus zone proximity, and time compatibility) and explicitly discloses missing signals in every match breakdown.',
   },
   {
-    q: 'How do multiple campuses or organizations deploy FindIt AI?',
-    a: 'Every user profile and record carries an institution scope, role-based access control (student, staff, admin), and Row Level Security policies so departments and campuses can operate independent recovery hubs on a single database.',
+    q: 'How are database records and admin operations protected?',
+    a: 'PostgreSQL Row Level Security (RLS) isolates every user’s private reports and verification responses, while server-side role verification ensures administrative actions are restricted to verified administrators and logged to an audit trail.',
   },
 ];
+
+const PARTICLES = [
+  { left: '8%', top: '18%', delay: 0, size: 4 },
+  { left: '22%', top: '72%', delay: 1.2, size: 3 },
+  { left: '37%', top: '28%', delay: 0.6, size: 5 },
+  { left: '54%', top: '82%', delay: 1.8, size: 3 },
+  { left: '68%', top: '22%', delay: 0.9, size: 4 },
+  { left: '84%', top: '64%', delay: 1.4, size: 5 },
+  { left: '92%', top: '34%', delay: 0.3, size: 3 },
+];
+
+export function FindItLogo({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  const dim = size === 'sm' ? 'w-7 h-7' : 'w-8 h-8';
+  return (
+    <span className="inline-flex items-center gap-2.5 select-none">
+      <span
+        className={`relative ${dim} rounded-xl bg-gradient-to-br from-blue-600 via-cyan-500 to-violet-600 p-[1px] shadow-md shadow-blue-500/25`}
+      >
+        <span className="w-full h-full rounded-[11px] bg-slate-950/90 flex items-center justify-center relative overflow-hidden">
+          <ScanEye className="w-4 h-4 text-cyan-300 relative z-10" />
+          <motion.span
+            aria-hidden="true"
+            animate={{ opacity: [0.25, 0.8, 0.25] }}
+            transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute inset-0 bg-gradient-to-tr from-blue-500/20 via-cyan-400/20 to-violet-500/25"
+          />
+        </span>
+      </span>
+      <span className="font-display text-lg font-bold tracking-tight bg-gradient-to-r from-slate-900 via-blue-700 to-cyan-700 dark:from-white dark:via-cyan-100 dark:to-blue-300 bg-clip-text text-transparent">
+        FindIt AI
+      </span>
+    </span>
+  );
+}
 
 export function LandingPage({
   onNavigateAuth,
@@ -64,9 +104,6 @@ export function LandingPage({
   });
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [heroImgError, setHeroImgError] = useState(false);
-  const [visionImgError, setVisionImgError] = useState(false);
-  const [lockerImgError, setLockerImgError] = useState(false);
-  const [avatarImgError, setAvatarImgError] = useState(false);
 
   useEffect(() => {
     fetch('/api/public/metrics')
@@ -77,180 +114,259 @@ export function LandingPage({
       .catch(() => {});
   }, []);
 
+  const handlePrimaryReportLost = () => {
+    if (user) {
+      onNavigateApp('report-lost');
+    } else {
+      onNavigateAuth('signin', 'report-lost');
+    }
+  };
+
+  const handleExploreFound = () => {
+    if (user) {
+      onNavigateApp('discover');
+    } else {
+      onNavigateAuth('signin', 'discover');
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#070B14] dark:text-slate-100 transition-colors duration-200">
-      {/* Top Bar Contract: strictly 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-[#070B14]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
-          >
-            FindIt AI
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#050814] dark:text-slate-100 transition-colors duration-200 relative overflow-x-hidden">
+      {/* Subtle Ambient Midnight Orbs & Floating Particles */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
+        <div className="absolute -top-32 -left-24 w-[480px] h-[480px] rounded-full bg-blue-600/15 dark:bg-blue-600/20 blur-[120px] animate-float-orb" />
+        <div
+          className="absolute top-1/3 -right-32 w-[440px] h-[440px] rounded-full bg-cyan-500/12 dark:bg-cyan-500/15 blur-[130px] animate-float-orb"
+          style={{ animationDelay: '2.5s' }}
+        />
+        <div
+          className="absolute bottom-0 left-1/3 w-[420px] h-[420px] rounded-full bg-violet-600/10 dark:bg-violet-600/18 blur-[130px] animate-float-orb"
+          style={{ animationDelay: '5s' }}
+        />
+        {PARTICLES.map((p, idx) => (
+          <motion.span
+            key={idx}
+            style={{ left: p.left, top: p.top, width: p.size, height: p.size }}
+            animate={{ y: [0, -16, 0], opacity: [0.18, 0.65, 0.18] }}
+            transition={{ duration: 5 + idx * 0.7, delay: p.delay, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute rounded-full bg-cyan-400/50 dark:bg-cyan-300/60"
+          />
+        ))}
+      </div>
+
+      {/* Sticky Glass Navigation */}
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-800/80 glass-panel">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <a href="#home" className="shrink-0">
+            <FindItLogo />
           </a>
 
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600 dark:text-slate-300">
-            <a
-              href="#how-it-works"
-              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
+          <nav
+            aria-label="Primary"
+            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
+          >
+            <a href="#home" className="hover:text-blue-600 dark:hover:text-cyan-300 transition-colors">
+              Home
+            </a>
+            <a href="#how-it-works" className="hover:text-blue-600 dark:hover:text-cyan-300 transition-colors">
               How It Works
             </a>
-            <a
-              href="#agents"
-              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Five Agents
+            <a href="#features" className="hover:text-blue-600 dark:hover:text-cyan-300 transition-colors">
+              Features
             </a>
-            <a
-              href="#matching"
-              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Matching Engine
-            </a>
-            <a
-              href="#faq"
-              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              FAQ
+            <a href="#about" className="hover:text-blue-600 dark:hover:text-cyan-300 transition-colors">
+              About
             </a>
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle color theme"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
             {user ? (
               <button
-                onClick={onNavigateApp}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+                onClick={() => onNavigateApp('dashboard')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 text-white btn-glow transition-all whitespace-nowrap"
               >
                 Open Workspace
+                <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
-              <button
-                onClick={() => onNavigateAuth('signin')}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
-              >
-                Sign In
-              </button>
+              <>
+                <button
+                  onClick={() => onNavigateAuth('signin')}
+                  className="px-3.5 py-2 text-sm font-medium rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap"
+                >
+                  Login
+                </button>
+                <button
+                  onClick={() => onNavigateAuth('signup')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-xl bg-gradient-to-r from-blue-600 via-blue-600 to-cyan-500 text-white btn-glow transition-all whitespace-nowrap"
+                >
+                  Get Started
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </>
             )}
           </div>
         </div>
       </header>
 
-      <main id="top">
-        {/* Hero Section */}
-        <section className="max-w-7xl mx-auto px-6 pt-14 pb-16">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+      <main id="home" className="relative z-10">
+        {/* Futuristic Hero Section */}
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 sm:pt-16 pb-16">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <motion.div
-              initial={{ opacity: 0, y: 14 }}
+              initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-6 flex flex-col justify-between py-2"
-            >
-              <div>
-                <p className="text-xs font-medium tracking-wide text-blue-600 dark:text-cyan-400 mb-4">
-                  Autonomous Campus Recovery · Multimodal Vision &amp; Verification
-                </p>
-                <h1
-                  className="font-display font-bold tracking-tight text-slate-900 dark:text-white leading-[1.08] mb-6"
-                  style={{ fontSize: 'clamp(2.25rem, 4vw, 3.6rem)', textWrap: 'balance' }}
-                >
-                  Reunite lost belongings with verified owners automatically.
-                </h1>
-                <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl mb-8">
-                  Replace scattered spreadsheets and group chats with five specialized AI agents that analyze item photos, match semantic descriptions, verify hidden ownership clues, and coordinate QR-secured handovers.
-                </p>
-              </div>
-
-              <div className="space-y-6">
-                <div className="flex flex-wrap items-center gap-4">
-                  <button
-                    onClick={() => (user ? onNavigateApp() : onNavigateAuth('signup'))}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {user ? 'Go to Dashboard' : 'Create Campus Account'}
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                  <a
-                    href="#how-it-works"
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60 font-medium text-sm transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Inspect Workflow
-                  </a>
-                </div>
-
-                {health && !health.ok && (
-                  <div className="p-3.5 rounded-lg border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 flex items-center justify-between gap-4">
-                    <p className="text-xs text-amber-900 dark:text-amber-200">
-                      Backend status: <span className="font-mono font-semibold">{health.status}</span>
-                      {health.missingEnvVars.length > 0 &&
-                        ` · Missing: ${health.missingEnvVars.join(', ')}`}
-                    </p>
-                    <button
-                      onClick={onOpenSetupGuide}
-                      className="text-xs font-semibold text-amber-800 dark:text-amber-300 underline underline-offset-4 whitespace-nowrap shrink-0"
-                    >
-                      View Diagnostics
-                    </button>
-                  </div>
-                )}
-              </div>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-6 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 relative min-h-[320px]"
+              className="lg:col-span-6 space-y-6"
             >
-              {!heroImgError ? (
-                <img
-                  src="/src/assets/images/hero_campus_hub_1796891195640.jpg"
-                  alt="University student union and digital recovery hub at twilight"
-                  referrerPolicy="no-referrer"
-                  onError={() => setHeroImgError(true)}
-                  className="w-full h-full object-cover min-h-[320px]"
-                />
-              ) : (
-                <div className="w-full h-full min-h-[320px] bg-gradient-to-br from-slate-900 via-blue-950 to-slate-950 flex items-center justify-center p-8">
-                  <ScanEye className="w-12 h-12 text-cyan-400" />
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-blue-500/30 dark:border-cyan-400/30 bg-blue-500/10 dark:bg-cyan-500/10 text-xs font-medium text-blue-700 dark:text-cyan-300">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Five-Agent Campus Recovery · Vision, Semantics &amp; QR Verification</span>
+              </div>
+
+              <h1
+                className="font-display font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.05]"
+                style={{ fontSize: 'clamp(2.4rem, 4.6vw, 4rem)', textWrap: 'balance' }}
+              >
+                Lost Something?{' '}
+                <span className="bg-gradient-to-r from-blue-600 via-cyan-400 to-violet-500 bg-clip-text text-transparent">
+                  Let AI Find It.
+                </span>
+              </h1>
+
+              <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+                An intelligent campus lost-and-found platform powered by multimodal image analysis, semantic description matching, blind ownership verification, and QR-secured recovery handovers.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3.5 pt-1">
+                <button
+                  onClick={handlePrimaryReportLost}
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 via-blue-600 to-cyan-500 text-white font-semibold text-sm btn-glow active:scale-[0.99] transition-all whitespace-nowrap"
+                >
+                  Report Lost Item
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={handleExploreFound}
+                  className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border border-slate-300 dark:border-slate-700/90 bg-white/70 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-800 dark:text-slate-100 font-semibold text-sm transition-colors whitespace-nowrap"
+                >
+                  <Search className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
+                  Explore Found Items
+                </button>
+              </div>
+
+              {health && !health.ok && (
+                <div className="p-3.5 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/35 flex items-center justify-between gap-4">
+                  <p className="text-xs text-amber-900 dark:text-amber-200">
+                    Backend status: <span className="font-mono font-semibold">{health.status}</span>
+                    {health.missingEnvVars.length > 0 &&
+                      ` · Missing: ${health.missingEnvVars.join(', ')}`}
+                  </p>
+                  <button
+                    onClick={onOpenSetupGuide}
+                    className="text-xs font-semibold text-amber-800 dark:text-amber-300 underline underline-offset-4 whitespace-nowrap shrink-0"
+                  >
+                    View Diagnostics
+                  </button>
                 </div>
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent flex items-end p-6">
-                <div className="text-white">
-                  <p className="text-xs text-cyan-300 font-medium mb-1">
-                    Campus Operations Hub · Real-Time Recovery Pipeline
-                  </p>
-                  <p className="text-sm text-slate-200 max-w-md">
-                    Coordinating lost &amp; found intake across libraries, engineering quads, student unions, and smart lockers.
-                  </p>
+            </motion.div>
+
+            {/* Interactive Illustrative Scanner Card (Explicitly labeled as illustrative preview) */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-6"
+            >
+              <div className="rounded-2xl border border-slate-200/80 dark:border-cyan-500/25 bg-slate-950 shadow-2xl shadow-blue-950/25 overflow-hidden relative">
+                <div className="px-4 py-3 border-b border-slate-800/90 flex items-center justify-between text-xs bg-slate-900/80">
+                  <div className="flex items-center gap-2 text-cyan-300 font-mono">
+                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                    <span>AI Vision &amp; Matching Preview</span>
+                  </div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded border border-violet-500/40 bg-violet-500/15 text-violet-300">
+                    Illustrative Demo
+                  </span>
+                </div>
+
+                <div className="relative aspect-[16/10] bg-slate-900 overflow-hidden">
+                  {!heroImgError ? (
+                    <img
+                      src="/src/assets/images/feature_vision_scan_1796891194473.jpg"
+                      alt="Illustrative AI vision scan of campus electronics and accessories"
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroImgError(true)}
+                      className="w-full h-full object-cover opacity-85"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-slate-900 via-blue-950 to-violet-950 flex items-center justify-center">
+                      <ScanEye className="w-14 h-14 text-cyan-400" />
+                    </div>
+                  )}
+
+                  {/* Animated Scanning Laser Beam */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent shadow-[0_0_18px_3px_rgba(34,211,238,0.75)] animate-scan-beam"
+                  />
+
+                  {/* Subtle HUD Reticle Corners */}
+                  <div className="absolute inset-4 pointer-events-none border border-cyan-400/20 rounded-xl" />
+
+                  <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-slate-950 via-slate-950/85 to-transparent">
+                    <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                      <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-900/85 text-slate-200">
+                        <span className="text-slate-400 block text-[10px]">AGENT 01</span>
+                        <span className="text-cyan-300">Vision + Redacted OCR</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-900/85 text-slate-200">
+                        <span className="text-slate-400 block text-[10px]">AGENT 02 &amp; 04</span>
+                        <span className="text-blue-300">Semantic + Geo-Time</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-900/85 text-slate-200">
+                        <span className="text-slate-400 block text-[10px]">AGENT 03 &amp; 05</span>
+                        <span className="text-violet-300">Blind QA + QR Pass</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </motion.div>
           </div>
 
-          {/* Full-width 4-column live database KPI strip */}
-          <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900/70 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
+          {/* Live Database KPI Strip (100% Real Backend Data Only) */}
+          <div className="mt-12 grid grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800/90 rounded-2xl glass-panel divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800/80">
             <div className="p-6">
               <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Submitted Reports</p>
-              <p className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                 {metrics.configured ? metrics.totalReports : '—'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {metrics.configured ? 'Live lost & found ledger' : 'Connect Supabase to track'}
+                {metrics.configured ? 'Live lost & found ledger' : 'Connect database to load'}
               </p>
             </div>
             <div className="p-6">
               <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">AI Matches Evaluated</p>
-              <p className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                 {metrics.configured ? metrics.activeMatches : '—'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                5-factor weighted scoring
+                Multi-factor scoring engine
               </p>
             </div>
             <div className="p-6">
               <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Verified Recoveries</p>
-              <p className="font-mono text-2xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+              <p className="font-mono text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {metrics.configured ? metrics.recoveredCount : '—'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -259,7 +375,7 @@ export function LandingPage({
             </div>
             <div className="p-6">
               <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Agent Tasks Executed</p>
-              <p className="font-mono text-2xl font-semibold tabular-nums text-blue-600 dark:text-cyan-400">
+              <p className="font-mono text-2xl font-bold tabular-nums text-blue-600 dark:text-cyan-400">
                 {metrics.configured ? metrics.agentTasksCompleted : '—'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -269,99 +385,91 @@ export function LandingPage({
           </div>
         </section>
 
-        {/* How It Works & Asymmetric Feature Bento */}
-        <section id="how-it-works" className="border-t border-slate-200 dark:border-slate-800/80 py-20">
-          <div className="max-w-7xl mx-auto px-6">
+        {/* How It Works — 3 Steps */}
+        <section id="how-it-works" className="border-t border-slate-200/80 dark:border-slate-800/80 py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6">
             <div className="max-w-2xl mb-12">
+              <p className="font-mono text-xs uppercase tracking-wider text-blue-600 dark:text-cyan-400 mb-2">
+                Three-Step Recovery Pipeline
+              </p>
               <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white mb-3">
-                01. Structured Intake to Verified Handover
+                How FindIt AI Reunites Items Safely
               </h2>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                Every submission initiates an audited backend pipeline—never relying on manual forum scanning or unverified claim messages.
+                Every report triggers real-time backend analysis—without exposing private photos, personal IDs, or hidden ownership clues.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden flex flex-col">
-                <div className="aspect-[16/9] bg-slate-900 overflow-hidden">
-                  {!visionImgError ? (
-                    <img
-                      src="/src/assets/images/feature_vision_scan_1796891194473.jpg"
-                      alt="Everyday campus items scanned by computer vision"
-                      referrerPolicy="no-referrer"
-                      onError={() => setVisionImgError(true)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-slate-800">
-                      <ScanEye className="w-10 h-10 text-cyan-400" />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[
+                {
+                  step: '01',
+                  title: 'Scan or Report in Seconds',
+                  desc: 'Upload photos or speak naturally in English, Telugu, or Hindi. Private images are scanned with MIME/binary checks and redacted OCR.',
+                  icon: ScanEye,
+                  accent: 'from-blue-600 to-cyan-500',
+                },
+                {
+                  step: '02',
+                  title: 'Five-Agent Matching & Proximity',
+                  desc: 'Agents compare visual embeddings, descriptions, campus zone coordinates, and time windows while detecting duplicate reports.',
+                  icon: Cpu,
+                  accent: 'from-cyan-500 to-violet-500',
+                },
+                {
+                  step: '03',
+                  title: 'Blind Verification & QR Handover',
+                  desc: 'Claimants answer private verification questions before receiving a 6-digit PIN and QR pass confirmed at the campus desk.',
+                  icon: QrCode,
+                  accent: 'from-violet-600 to-blue-600',
+                },
+              ].map((item, idx) => {
+                const Icon = item.icon;
+                return (
+                  <motion.div
+                    key={item.step}
+                    initial={{ opacity: 0, y: 12 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.2 }}
+                    transition={{ delay: idx * 0.08 }}
+                    whileHover={{ y: -4 }}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800/90 glass-panel p-6 flex flex-col justify-between transition-shadow hover:shadow-xl hover:shadow-blue-500/10"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-5">
+                        <span
+                          className={`w-10 h-10 rounded-xl bg-gradient-to-br ${item.accent} flex items-center justify-center text-white shadow-md`}
+                        >
+                          <Icon className="w-5 h-5" />
+                        </span>
+                        <span className="font-mono text-xs text-slate-400">STEP {item.step}</span>
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white mb-2">
+                        {item.title}
+                      </h3>
+                      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {item.desc}
+                      </p>
                     </div>
-                  )}
-                </div>
-                <div className="p-6 flex-1 flex flex-col justify-between">
-                  <div>
-                    <h3 className="font-display text-xl font-semibold text-slate-900 dark:text-white mb-2">
-                      Private Photo Analysis &amp; Redacted OCR
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      Upload multiple photos to private Supabase buckets. Agent 1 extracts colors, brands, and physical marks while automatically redacting personal ID numbers and documents.
-                    </p>
-                  </div>
-                  <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-6 text-xs text-slate-500 dark:text-slate-400">
-                    <span>MIME &amp; binary check</span>
-                    <span>·</span>
-                    <span>Signed URL isolation</span>
-                    <span>·</span>
-                    <span>Duplicate detection</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden flex flex-col">
-                <div className="aspect-[4/3] bg-slate-900 overflow-hidden">
-                  {!lockerImgError ? (
-                    <img
-                      src="/src/assets/images/feature_campus_locker_1796891195355.jpg"
-                      alt="Campus smart recovery locker bank and check-in kiosk"
-                      referrerPolicy="no-referrer"
-                      onError={() => setLockerImgError(true)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-slate-800">
-                      <QrCode className="w-10 h-10 text-blue-400" />
-                    </div>
-                  )}
-                </div>
-                <div className="p-6 flex-1 flex flex-col justify-between">
-                  <div>
-                    <h3 className="font-display text-xl font-semibold text-slate-900 dark:text-white mb-2">
-                      Blind Verification &amp; QR Pickup
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      Claimants answer AI-generated questions about non-public attributes. Verified pickups receive a 6-digit PIN and QR pass confirmed at the storage desk.
-                    </p>
-                  </div>
-                  <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-4 text-xs text-slate-500 dark:text-slate-400">
-                    <span>Escalation guardrails</span>
-                    <span>·</span>
-                    <span>Digital receipt log</span>
-                  </div>
-                </div>
-              </div>
+                  </motion.div>
+                );
+              })}
             </div>
           </div>
         </section>
 
-        {/* Five-Agent Autonomous Architecture */}
-        <section id="agents" className="border-t border-slate-200 dark:border-slate-800/80 py-20 bg-white/60 dark:bg-slate-900/30">
-          <div className="max-w-7xl mx-auto px-6">
-            <div className="max-w-2xl mb-12">
+        {/* Features & Five Agents */}
+        <section id="features" className="border-t border-slate-200/80 dark:border-slate-800/80 py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12">
+            <div className="max-w-2xl">
+              <p className="font-mono text-xs uppercase tracking-wider text-blue-600 dark:text-cyan-400 mb-2">
+                Autonomous Architecture
+              </p>
               <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white mb-3">
-                02. Five Specialized Autonomous Agents
+                Five Specialized AI Agents + Campus Capabilities
               </h2>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                Every task, timestamp, duration, and error is logged to PostgreSQL so campus staff can audit how each decision was reached.
+                AI similarity scores never auto-release property. Every match passes through blind verification, fraud screening, and RLS-enforced authorization.
               </p>
             </div>
 
@@ -371,51 +479,90 @@ export function LandingPage({
                   num: '01',
                   name: 'Image Intelligence',
                   icon: ScanEye,
-                  desc: 'Analyzes uploaded photos, detects category, color, brand, and redacts sensitive OCR text.',
+                  desc: 'Extracts color, brand, and visual vectors while redacting sensitive document text.',
                 },
                 {
                   num: '02',
                   name: 'Semantic Matching',
                   icon: Sparkles,
-                  desc: 'Compares natural-language descriptions, ranks candidates, and explains match reasoning.',
+                  desc: 'Ranks candidates using weighted visual, semantic, category, and location signals.',
                 },
                 {
                   num: '03',
                   name: 'Ownership Verification',
                   icon: ShieldCheck,
-                  desc: 'Generates hidden-detail questions, scores responses, and flags suspicious claims.',
+                  desc: 'Generates hidden-detail challenges and escalates high-value or risky claims.',
                 },
                 {
                   num: '04',
                   name: 'Location & Time',
                   icon: MapPin,
-                  desc: 'Computes Haversine zone proximity, temporal compatibility, and optimal recovery hubs.',
+                  desc: 'Evaluates Haversine zone proximity, time windows, and recovery desk routing.',
                 },
                 {
                   num: '05',
                   name: 'Recovery Coordinator',
                   icon: Lock,
-                  desc: 'Orchestrates agents, triggers real-time notifications, schedules QR handovers, and logs receipts.',
+                  desc: 'Dispatches live notifications, QR handover passes, and tamper-evident receipts.',
                 },
               ].map((agent) => {
                 const Icon = agent.icon;
                 return (
-                  <div
+                  <motion.div
                     key={agent.num}
-                    className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 flex flex-col justify-between"
+                    whileHover={{ y: -4 }}
+                    className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800/90 glass-panel hover:border-blue-500/40 dark:hover:border-cyan-400/40 transition-all flex flex-col justify-between"
                   >
                     <div>
                       <div className="flex items-center justify-between mb-4">
-                        <span className="font-mono text-xs text-blue-600 dark:text-cyan-400">
+                        <span className="font-mono text-xs font-semibold text-blue-600 dark:text-cyan-400">
                           Agent {agent.num}
                         </span>
-                        <Icon className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                        <Icon className="w-4 h-4 text-slate-500 dark:text-cyan-300" />
                       </div>
                       <h3 className="font-display font-semibold text-slate-900 dark:text-white mb-2">
                         {agent.name}
                       </h3>
                       <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                         {agent.desc}
+                      </p>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {[
+                {
+                  icon: Search,
+                  title: 'Scan & Find Visual Search',
+                  text: 'Drag-and-drop or capture a photo with your camera to search across open found intake and detect duplicate reports.',
+                },
+                {
+                  icon: Compass,
+                  title: 'Interactive Campus Hotspot Map',
+                  text: 'Pin lost and found reports by building zone, check desk recovery hubs, and inspect live turnaround analytics.',
+                },
+                {
+                  icon: ShieldCheck,
+                  title: 'Private Buckets & Strict RLS',
+                  text: 'Signed URLs expire automatically and PostgreSQL RLS ensures claimants never see private verification answers.',
+                },
+              ].map((feat) => {
+                const Icon = feat.icon;
+                return (
+                  <div
+                    key={feat.title}
+                    className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white/60 dark:bg-slate-900/50 flex items-start gap-3.5"
+                  >
+                    <Icon className="w-5 h-5 text-blue-600 dark:text-cyan-400 shrink-0 mt-0.5" />
+                    <div>
+                      <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white mb-1">
+                        {feat.title}
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {feat.text}
                       </p>
                     </div>
                   </div>
@@ -425,92 +572,49 @@ export function LandingPage({
           </div>
         </section>
 
-        {/* Multi-Factor Matching Breakdown */}
-        <section id="matching" className="border-t border-slate-200 dark:border-slate-800/80 py-20">
-          <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-            <div className="lg:col-span-6">
-              <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white mb-4">
-                03. Transparent Multi-Factor Scoring
+        {/* About & Transparency Section (Zero fabricated testimonials) */}
+        <section id="about" className="border-t border-slate-200/80 dark:border-slate-800/80 py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div className="lg:col-span-6 space-y-4">
+              <p className="font-mono text-xs uppercase tracking-wider text-blue-600 dark:text-cyan-400">
+                About FindIt AI
+              </p>
+              <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                Built for Campus Security, Privacy, and Verifiable Handovers
               </h2>
-              <p className="text-slate-600 dark:text-slate-300 leading-relaxed mb-6">
-                Administrators can tune factor weights live in PostgreSQL. When an item lacks photos or brand metadata, FindIt AI normalizes active signals rather than penalizing incomplete reports.
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+                FindIt AI replaces fragmented lost-and-found emails and spreadsheets with an audited full-stack workflow backed by Supabase PostgreSQL, Row Level Security, private object storage, Realtime subscriptions, and server-side Gemini intelligence.
               </p>
-              <div className="space-y-4">
-                {[
-                  { label: 'Image Similarity', pct: 35 },
-                  { label: 'Semantic Description', pct: 30 },
-                  { label: 'Location Proximity', pct: 15 },
-                  { label: 'Category Compatibility', pct: 10 },
-                  { label: 'Time Compatibility', pct: 10 },
-                ].map((factor) => (
-                  <div key={factor.label}>
-                    <div className="flex justify-between text-xs font-medium mb-1.5">
-                      <span className="text-slate-700 dark:text-slate-300">{factor.label}</span>
-                      <span className="font-mono tabular-nums text-slate-900 dark:text-white">
-                        {factor.pct}%
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                      <div
-                        className="h-full bg-blue-600 dark:bg-cyan-500 rounded-full"
-                        style={{ width: `${factor.pct * 2.2}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
+              <div className="flex flex-wrap gap-3 pt-2">
+                <button
+                  onClick={handlePrimaryReportLost}
+                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                >
+                  Report Lost Item
+                </button>
+                <button
+                  onClick={onOpenSetupGuide}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  Inspect Live Diagnostics
+                </button>
               </div>
             </div>
 
-            {/* Attributable Testimonial adjacent to proof */}
-            <div className="lg:col-span-6 p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70">
-              <p className="text-base text-slate-700 dark:text-slate-200 leading-relaxed mb-6">
-                “Before consolidating intake, our security desk fielded dozens of duplicate emails across four campus buildings with no way to verify hidden item details remotely. Moving to structured reporting, blind verification questions, and QR handovers cut desk triage time dramatically while protecting high-value laptops and IDs.”
-              </p>
-              <div className="flex items-center gap-4 pt-5 border-t border-slate-200 dark:border-slate-800">
-                <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800 shrink-0">
-                  {!avatarImgError ? (
-                    <img
-                      src="/src/assets/images/avatar_coordinator_1796891197115.jpg"
-                      alt="Dr. Elena Vance, Director of Campus Operations"
-                      referrerPolicy="no-referrer"
-                      onError={() => setAvatarImgError(true)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-xs font-semibold">
-                      EV
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <p className="font-display font-semibold text-sm text-slate-900 dark:text-white">
-                    Dr. Elena Vance
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Director of Campus Operations · Pacific Ridge University
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* FAQ Section */}
-        <section id="faq" className="border-t border-slate-200 dark:border-slate-800/80 py-20 bg-white/60 dark:bg-slate-900/30">
-          <div className="max-w-4xl mx-auto px-6">
-            <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white mb-8">
-              Frequently Asked Questions
-            </h2>
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
+            <div className="lg:col-span-6 space-y-3">
               {FAQS.map((item, idx) => {
                 const isOpen = openFaq === idx;
                 return (
-                  <div key={item.q} className="py-5">
+                  <div
+                    key={item.q}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800/90 glass-panel px-5 py-4"
+                  >
                     <button
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
                       className="w-full flex items-center justify-between text-left gap-4"
                     >
-                      <span className="font-display font-semibold text-slate-900 dark:text-white">
+                      <span className="font-display font-semibold text-sm text-slate-900 dark:text-white">
                         {item.q}
                       </span>
                       <ChevronDown
@@ -520,7 +624,7 @@ export function LandingPage({
                       />
                     </button>
                     {isOpen && (
-                      <p className="mt-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed pr-8">
+                      <p className="mt-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed pr-6">
                         {item.a}
                       </p>
                     )}
@@ -530,53 +634,35 @@ export function LandingPage({
             </div>
           </div>
         </section>
-
-        {/* CTA Banner */}
-        <section className="py-20">
-          <div className="max-w-5xl mx-auto px-6">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 dark:bg-slate-900 text-white p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-              <div>
-                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight mb-2">
-                  Ready to report or recover an item?
-                </h2>
-                <p className="text-sm text-slate-300 max-w-xl">
-                  Sign in with your campus account to submit reports, inspect AI matches in real time, and verify ownership securely.
-                </p>
-              </div>
-              <button
-                onClick={() => (user ? onNavigateApp() : onNavigateAuth('signup'))}
-                className="px-6 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium text-sm transition-colors whitespace-nowrap shrink-0"
-              >
-                {user ? 'Launch Workspace' : 'Get Started Now'}
-              </button>
-            </div>
-          </div>
-        </section>
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 py-8">
-        <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+      {/* Professional Footer */}
+      <footer className="relative z-10 border-t border-slate-200/80 dark:border-slate-800/80 py-10 glass-panel">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-3">
-            <span className="font-display font-semibold text-slate-900 dark:text-white">
-              FindIt AI
-            </span>
+            <FindItLogo size="sm" />
             <span>·</span>
-            <span>Autonomous Lost &amp; Found Ecosystem</span>
+            <span>Future-Ready Campus Lost &amp; Found Platform</span>
           </div>
-          <div className="flex items-center gap-6">
+
+          <div className="flex flex-wrap items-center justify-center gap-6">
+            <a href="#home" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+              Home
+            </a>
+            <a href="#how-it-works" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+              How It Works
+            </a>
+            <a href="#features" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+              Features
+            </a>
+            <a href="#about" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+              About
+            </a>
             <button
               onClick={onOpenSetupGuide}
               className="hover:text-slate-900 dark:hover:text-white transition-colors"
             >
-              Supabase &amp; Setup Diagnostics
-            </button>
-            <button
-              onClick={toggleTheme}
-              className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors"
-            >
-              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              {theme === 'dark' ? 'Light Theme' : 'Dark Theme'}
+              System Diagnostics
             </button>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
-import { LandingPage } from './components/LandingPage';
+import { LandingPage, type LandingTargetTab } from './components/LandingPage';
 
 const AuthView = lazy(() =>
   import('./components/AuthView').then((m) => ({ default: m.AuthView })),
@@ -50,11 +50,12 @@ function RouteLoader({ message }: { message?: string }) {
 }
 
 function AppShell() {
-  const { user, loading, processingOAuthCallback, authError } = useAuth();
+  const { user, loading, processingOAuthCallback, isPasswordRecovery, authError } = useAuth();
   const [view, setView] = useState<AppView>(() =>
     typeof window !== 'undefined' ? resolveViewFromPath(window.location.pathname) : 'landing',
   );
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'forgot' | 'reset'>('signin');
+  const [targetTab, setTargetTab] = useState<LandingTargetTab>('dashboard');
   const [setupModalOpen, setSetupModalOpen] = useState(false);
 
   const navigateTo = useCallback((nextView: AppView, options?: { replace?: boolean }) => {
@@ -81,9 +82,17 @@ function AppShell() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Handle OAuth callback completion, protected /dashboard guard, and authenticated /auth redirect
+  // Handle OAuth callback completion, password recovery, protected /dashboard guard, and authenticated /auth redirect
   useEffect(() => {
     if (loading || processingOAuthCallback) return;
+
+    if (isPasswordRecovery) {
+      if (view !== 'auth') {
+        setAuthMode('reset');
+        navigateTo('auth', { replace: true });
+      }
+      return;
+    }
 
     if (view === 'callback') {
       if (user) {
@@ -107,7 +116,7 @@ function AppShell() {
     if (view === 'landing' && authError && !user) {
       navigateTo('auth', { replace: true });
     }
-  }, [view, user, loading, processingOAuthCallback, authError, navigateTo]);
+  }, [view, user, loading, processingOAuthCallback, isPasswordRecovery, authError, navigateTo]);
 
   if (view === 'callback' || (view === 'workspace' && loading)) {
     return (
@@ -138,11 +147,15 @@ function AppShell() {
     <>
       {effectiveView === 'landing' && (
         <LandingPage
-          onNavigateAuth={(mode = 'signin') => {
+          onNavigateAuth={(mode = 'signin', nextTab = 'dashboard') => {
             setAuthMode(mode);
+            setTargetTab(nextTab);
             navigateTo('auth');
           }}
-          onNavigateApp={() => navigateTo(user ? 'workspace' : 'auth')}
+          onNavigateApp={(nextTab = 'dashboard') => {
+            setTargetTab(nextTab);
+            navigateTo(user ? 'workspace' : 'auth');
+          }}
           onOpenSetupGuide={() => setSetupModalOpen(true)}
         />
       )}
@@ -150,7 +163,7 @@ function AppShell() {
       {effectiveView === 'auth' && (
         <Suspense fallback={<RouteLoader />}>
           <AuthView
-            initialMode={authMode}
+            initialMode={isPasswordRecovery ? 'reset' : authMode}
             onBack={() => navigateTo('landing')}
             onSuccess={() => navigateTo('workspace', { replace: true })}
             onOpenSetupGuide={() => setSetupModalOpen(true)}
@@ -161,6 +174,7 @@ function AppShell() {
       {effectiveView === 'workspace' && user && (
         <Suspense fallback={<RouteLoader />}>
           <WorkspaceLayout
+            initialTab={targetTab}
             onBackToLanding={() => navigateTo('landing')}
             onOpenSetupGuide={() => setSetupModalOpen(true)}
           />

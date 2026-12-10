@@ -1,10 +1,22 @@
-import React, { useState } from 'react';
-import { ArrowLeft, AlertTriangle, CheckCircle2, Loader2, Mail, Lock, User } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import {
+  ArrowLeft,
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  Mail,
+  Lock,
+  User,
+} from 'lucide-react';
 import { getSupabaseClient, loadRuntimeConfig } from '../lib/supabaseClient';
 import { formatOAuthErrorMessage, useAuth } from '../context/AuthContext';
+import { FindItLogo } from './LandingPage';
 
 interface AuthViewProps {
-  initialMode?: 'signin' | 'signup' | 'forgot';
+  initialMode?: 'signin' | 'signup' | 'forgot' | 'reset';
   onBack: () => void;
   onSuccess: () => void;
   onOpenSetupGuide: () => void;
@@ -39,16 +51,26 @@ export function AuthView({
   onSuccess,
   onOpenSetupGuide,
 }: AuthViewProps) {
-  const { config, health, authError, clearAuthError } = useAuth();
-  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(initialMode);
+  const { config, health, authError, clearAuthError, isPasswordRecovery, clearPasswordRecovery } = useAuth();
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot' | 'reset'>(
+    isPasswordRecovery ? 'reset' : initialMode,
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
   const [department, setDepartment] = useState('Computer Science');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isPasswordRecovery) {
+      setMode('reset');
+    }
+  }, [isPasswordRecovery]);
 
   const supabaseReady = Boolean(config?.supabaseConfigured);
   const isBusy = loading || googleLoading;
@@ -66,6 +88,16 @@ export function AuthView({
     setNotice(null);
     clearAuthError();
 
+    if (mode !== 'forgot' && password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+
+    if (mode === 'reset' && password !== confirmPassword) {
+      setError('Passwords do not match. Please re-enter them.');
+      return;
+    }
+
     const supabase = await getSupabaseClient();
     if (!supabase) {
       setError('Supabase publishable key is not configured. Open Setup Diagnostics to configure environment secrets.');
@@ -82,6 +114,9 @@ export function AuthView({
         if (err) throw err;
         onSuccess();
       } else if (mode === 'signup') {
+        if (fullName.trim().length < 2) {
+          throw new Error('Please enter your full name (at least 2 characters).');
+        }
         const { data, error: err } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -101,12 +136,20 @@ export function AuthView({
             'Registration submitted. Please check your inbox and verify your email address before signing in.',
           );
         }
-      } else {
+      } else if (mode === 'forgot') {
         const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: `${window.location.origin}/auth/callback`,
+          redirectTo: `${window.location.origin}/auth/callback?type=recovery`,
         });
         if (err) throw err;
         setNotice('Password reset instructions have been sent to your email address.');
+      } else {
+        const { error: err } = await supabase.auth.updateUser({
+          password,
+        });
+        if (err) throw err;
+        clearPasswordRecovery();
+        setNotice('Password updated successfully. Redirecting to your workspace...');
+        onSuccess();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
@@ -129,8 +172,6 @@ export function AuthView({
 
     setGoogleLoading(true);
     try {
-      // Check live Supabase Auth provider settings first so disabled Google OAuth
-      // surfaces an actionable in-app error instead of navigating to raw 400 JSON.
       const runtimeCfg = await loadRuntimeConfig();
       if (runtimeCfg.supabaseUrl && runtimeCfg.supabasePublishableKey) {
         try {
@@ -180,61 +221,78 @@ export function AuthView({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#070B14] flex flex-col justify-center px-6 py-12">
-      <div className="max-w-md w-full mx-auto">
-        <button
-          onClick={onBack}
-          className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white mb-8 transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Landing
-        </button>
+    <div className="min-h-screen bg-slate-50 dark:bg-[#050814] flex flex-col justify-center px-4 sm:px-6 py-12 relative overflow-hidden">
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
+        <div className="absolute -top-24 -left-20 w-96 h-96 rounded-full bg-blue-600/15 blur-[110px]" />
+        <div className="absolute bottom-0 right-0 w-96 h-96 rounded-full bg-cyan-500/12 blur-[120px]" />
+      </div>
 
-        <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35 }}
+        className="max-w-md w-full mx-auto relative z-10"
+      >
+        <div className="flex items-center justify-between mb-6">
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Home
+          </button>
+          <FindItLogo size="sm" />
+        </div>
+
+        <div className="p-7 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800/90 glass-panel shadow-xl shadow-slate-950/10">
           <div className="mb-6">
             <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white mb-1">
               {mode === 'signin'
                 ? 'Sign in to FindIt AI'
                 : mode === 'signup'
                   ? 'Create your campus account'
-                  : 'Reset your password'}
+                  : mode === 'reset'
+                    ? 'Set a new password'
+                    : 'Reset your password'}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {mode === 'signin'
-                ? 'Access lost & found reports, AI matches, and verified recoveries.'
+                ? 'Access lost & found reports, AI visual scans, and verified QR recoveries.'
                 : mode === 'signup'
                   ? 'Register with your institutional or personal email.'
-                  : 'Enter your email to receive a password recovery link.'}
+                  : mode === 'reset'
+                    ? 'Enter a new secure password for your FindIt AI account.'
+                    : 'Enter your email to receive a password recovery link.'}
             </p>
           </div>
 
           {!supabaseReady && (
-            <div className="mb-6 p-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+            <div className="mb-6 p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-2">
               <div className="flex items-center gap-2 font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 Supabase environment keys required
               </div>
               <p>
                 Configure <code className="font-mono">VITE_SUPABASE_PUBLISHABLE_KEY</code> and{' '}
-                <code className="font-mono">SUPABASE_SECRET_KEY</code> in Settings &gt; Secrets to enable live authentication.
+                <code className="font-mono">SUPABASE_SECRET_KEY</code> to enable live authentication.
               </p>
               <button
                 type="button"
                 onClick={onOpenSetupGuide}
                 className="font-semibold underline underline-offset-4"
               >
-                Open Setup &amp; Migration Guide
+                Open Setup &amp; Diagnostics Guide
               </button>
             </div>
           )}
 
           {health && supabaseReady && !health.schemaReady && (
-            <div className="mb-6 p-4 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 text-xs text-blue-900 dark:text-blue-200 space-y-1.5">
+            <div className="mb-6 p-4 rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 text-xs text-blue-900 dark:text-blue-200 space-y-1.5">
               <p className="font-semibold">Database SQL migrations pending</p>
               <p>
                 Run the SQL migration scripts in Supabase SQL Editor before reporting items.{' '}
                 <button type="button" onClick={onOpenSetupGuide} className="underline font-semibold">
-                  View SQL Scripts
+                  View Diagnostics
                 </button>
               </p>
             </div>
@@ -243,7 +301,7 @@ export function AuthView({
           {activeError && (
             <div
               role="alert"
-              className="mb-5 p-3.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300 space-y-2"
+              className="mb-5 p-3.5 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300 space-y-2"
             >
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
@@ -262,7 +320,7 @@ export function AuthView({
           )}
 
           {notice && (
-            <div className="mb-5 p-3.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
+            <div className="mb-5 p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{notice}</span>
             </div>
@@ -283,7 +341,7 @@ export function AuthView({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Alex Rivera"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
                 </div>
@@ -296,34 +354,36 @@ export function AuthView({
                     value={department}
                     onChange={(e) => setDepartment(e.target.value)}
                     placeholder="Engineering / Student Life"
-                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               </>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Email Address
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="student@university.edu"
-                  className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+            {mode !== 'reset' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="student@university.edu"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {mode !== 'forgot' && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Password
+                    {mode === 'reset' ? 'New Password' : 'Password'}
                   </label>
                   {mode === 'signin' && (
                     <button
@@ -343,13 +403,41 @@ export function AuthView({
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Minimum 6 characters"
-                    className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full pl-9 pr-10 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-2.5 p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'reset' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Confirm New Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter your new password"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               </div>
@@ -358,18 +446,20 @@ export function AuthView({
             <button
               type="submit"
               disabled={isBusy || !supabaseReady}
-              className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-medium text-sm transition-colors flex items-center justify-center gap-2"
+              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 disabled:opacity-50 text-white font-semibold text-sm btn-glow transition-all flex items-center justify-center gap-2"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               {mode === 'signin'
                 ? 'Sign In'
                 : mode === 'signup'
                   ? 'Create Account'
-                  : 'Send Reset Link'}
+                  : mode === 'reset'
+                    ? 'Update Password'
+                    : 'Send Reset Link'}
             </button>
           </form>
 
-          {mode !== 'forgot' && (
+          {(mode === 'signin' || mode === 'signup') && (
             <>
               <div className="my-5 flex items-center gap-3 text-xs text-slate-400">
                 <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
@@ -417,6 +507,7 @@ export function AuthView({
                 <button
                   type="button"
                   onClick={() => {
+                    clearPasswordRecovery();
                     setMode('signin');
                     setError(null);
                     setNotice(null);
@@ -430,7 +521,7 @@ export function AuthView({
             )}
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

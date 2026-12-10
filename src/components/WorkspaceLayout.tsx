@@ -5,10 +5,12 @@ import {
   BarChart3,
   Bell,
   Building2,
+  CheckCircle2,
   Compass,
   Cpu,
   ImagePlus,
   LayoutDashboard,
+  Loader2,
   LogOut,
   MapPin,
   Menu,
@@ -17,9 +19,11 @@ import {
   PackageSearch,
   ScanEye,
   Search,
+  Settings,
   Shield,
   Sun,
   TrendingUp,
+  User as UserIcon,
   Wrench,
   X,
 } from 'lucide-react';
@@ -27,13 +31,15 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { apiRequest } from '../lib/api';
 import { subscribeToPostgresChanges } from '../lib/realtime';
-import type {
-  AIMatch,
-  AppNotification,
-  FoundItem,
-  LostItem,
-  Organization,
-  RecoveryRequest,
+import { FindItLogo, type LandingTargetTab } from './LandingPage';
+import {
+  CAMPUS_ZONES,
+  type AIMatch,
+  type AppNotification,
+  type FoundItem,
+  type LostItem,
+  type Organization,
+  type RecoveryRequest,
 } from '../types/domain';
 
 const ReportFormView = lazy(() =>
@@ -57,6 +63,9 @@ const CampusIntelligenceView = lazy(() =>
 const VisualSearchView = lazy(() =>
   import('./VisualSearchView').then((m) => ({ default: m.VisualSearchView })),
 );
+const FoundDiscoveryView = lazy(() =>
+  import('./FoundDiscoveryView').then((m) => ({ default: m.FoundDiscoveryView })),
+);
 
 function WorkspaceTabFallback() {
   return (
@@ -70,6 +79,7 @@ function WorkspaceTabFallback() {
 type WorkspaceTab =
   | 'dashboard'
   | 'visual-search'
+  | 'discover'
   | 'report-lost'
   | 'report-found'
   | 'matching'
@@ -77,6 +87,7 @@ type WorkspaceTab =
   | 'notifications'
   | 'agents'
   | 'campus'
+  | 'profile'
   | 'admin';
 
 interface DashboardData {
@@ -147,18 +158,46 @@ function AnimatedNumber({ value, suffix = '' }: { value: number; suffix?: string
 }
 
 interface WorkspaceLayoutProps {
+  initialTab?: LandingTargetTab;
   onBackToLanding: () => void;
   onOpenSetupGuide: () => void;
 }
 
 export function WorkspaceLayout({
+  initialTab = 'dashboard',
   onBackToLanding,
   onOpenSetupGuide,
 }: WorkspaceLayoutProps) {
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, refreshProfile, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [tab, setTab] = useState<WorkspaceTab>('dashboard');
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Profile Settings form state
+  const [profName, setProfName] = useState(profile?.full_name || '');
+  const [profDept, setProfDept] = useState(profile?.department || '');
+  const [profZone, setProfZone] = useState(profile?.campus_zone || CAMPUS_ZONES[0].name);
+  const [profPhone, setProfPhone] = useState(profile?.phone || '');
+  const [profPref, setProfPref] = useState<'in_app' | 'email' | 'phone'>(
+    profile?.contact_preference || 'in_app',
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (profile) {
+      setProfName(profile.full_name || '');
+      setProfDept(profile.department || '');
+      setProfZone(profile.campus_zone || CAMPUS_ZONES[0].name);
+      setProfPhone(profile.phone || '');
+      setProfPref(profile.contact_preference || 'in_app');
+    }
+  }, [profile]);
   const [data, setData] = useState<DashboardData | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState<string>('main-campus');
@@ -276,6 +315,35 @@ export function WorkspaceLayout({
     setTab('visual-search');
   }
 
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setProfileError(null);
+    setProfileNotice(null);
+    if (profName.trim().length < 2) {
+      setProfileError('Full name must be at least 2 characters.');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      await apiRequest('/me', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          full_name: profName.trim(),
+          department: profDept.trim(),
+          campus_zone: profZone,
+          phone: profPhone.trim(),
+          contact_preference: profPref,
+        }),
+      });
+      await refreshProfile();
+      setProfileNotice('Profile settings saved to PostgreSQL.');
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to update profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
   const unreadCount = (data?.notifications || []).filter((n) => !n.is_read).length;
   const activeOrg = organizations.find((o) => o.id === selectedOrgId);
 
@@ -287,7 +355,8 @@ export function WorkspaceLayout({
     adminOnly?: boolean;
   }> = [
     { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-    { id: 'visual-search', label: 'Visual Search 2.0', icon: ImagePlus },
+    { id: 'visual-search', label: 'Scan & Find', icon: ImagePlus },
+    { id: 'discover', label: 'Explore Found', icon: Search },
     { id: 'report-lost', label: 'Report Lost', icon: PackageSearch },
     { id: 'report-found', label: 'Report Found', icon: PackagePlus },
     { id: 'matching', label: 'Smart Matching', icon: ScanEye, badge: data?.stats.potentialMatches || undefined },
@@ -295,6 +364,7 @@ export function WorkspaceLayout({
     { id: 'notifications', label: 'Notifications', icon: Bell, badge: unreadCount || undefined },
     { id: 'agents', label: 'Agent Command Center', icon: Cpu },
     { id: 'campus', label: 'Campus Map & Intel', icon: MapPin },
+    { id: 'profile', label: 'Profile Settings', icon: Settings },
     { id: 'admin', label: 'Admin Console', icon: Shield, adminOnly: true },
   ];
 
@@ -302,7 +372,8 @@ export function WorkspaceLayout({
 
   const tabTitles: Record<WorkspaceTab, string> = {
     dashboard: 'Workspace / Overview',
-    'visual-search': 'Workspace / AI Visual Search 2.0',
+    'visual-search': 'Workspace / AI Scan & Find',
+    discover: 'Workspace / Found Item Discovery',
     'report-lost': 'Workspace / Report Lost Item',
     'report-found': 'Workspace / Report Found Item',
     matching: 'Workspace / AI Smart Matching',
@@ -310,6 +381,7 @@ export function WorkspaceLayout({
     notifications: 'Workspace / Notifications',
     agents: 'Workspace / 10-Agent Command Center',
     campus: 'Workspace / Smart Campus & Predictive Intel',
+    profile: 'Workspace / Profile Settings',
     admin: 'Workspace / Admin Console',
   };
 
@@ -330,17 +402,17 @@ export function WorkspaceLayout({
   const maxMonthly = Math.max(1, ...monthlyTrends.map((m) => Math.max(m.reported, m.recovered)));
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#050814] text-slate-900 dark:text-slate-100 flex">
       {/* Sidebar Desktop */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-        <div className="h-16 px-6 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 dark:border-slate-800/90 glass-panel">
+        <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
           <button
             onClick={onBackToLanding}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap"
+            className="whitespace-nowrap"
           >
-            FindIt AI
+            <FindItLogo size="sm" />
           </button>
-          <span className="font-mono text-[11px] text-slate-500 uppercase">
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-cyan-300 uppercase">
             {profile?.role || 'student'}
           </span>
         </div>
@@ -602,18 +674,31 @@ export function WorkspaceLayout({
                     Real-time overview of lost reports, found submissions, AI matches, and verified recoveries.
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    onClick={() => setTab('visual-search')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-xs font-semibold btn-glow whitespace-nowrap"
+                  >
+                    <ScanEye className="w-3.5 h-3.5" />
+                    Scan &amp; Find
+                  </button>
                   <button
                     onClick={() => setTab('report-lost')}
-                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap"
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap"
                   >
-                    + Report Lost Item
+                    + Report Lost
+                  </button>
+                  <button
+                    onClick={() => setTab('discover')}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
+                  >
+                    Explore Found
                   </button>
                   <button
                     onClick={() => setTab('report-found')}
-                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
                   >
-                    + Report Found Item
+                    + Report Found
                   </button>
                 </div>
               </div>
@@ -862,6 +947,91 @@ export function WorkspaceLayout({
                 </div>
               </div>
 
+              {/* Potential Matches & Recovery Requests Summary Row */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800/90 glass-panel p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                      Potential Matches
+                    </h2>
+                    <button
+                      onClick={() => setTab('matching')}
+                      className="text-xs text-blue-600 dark:text-cyan-400 hover:underline"
+                    >
+                      Open Smart Matching
+                    </button>
+                  </div>
+                  {(data?.matches || []).length === 0 ? (
+                    <p className="text-xs text-slate-500 py-4">
+                      No candidate matches yet. Submit a report or run Scan &amp; Find.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {(data?.matches || []).slice(0, 3).map((m) => (
+                        <div
+                          key={m.id}
+                          onClick={() => setTab('matching')}
+                          className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-3 cursor-pointer hover:border-blue-400/50 transition-colors text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-white truncate">
+                              {m.explanation}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                              Status: {m.status.replace(/_/g, ' ')}
+                            </p>
+                          </div>
+                          <span className="font-mono text-sm font-bold text-blue-600 dark:text-cyan-400 shrink-0 tabular-nums">
+                            {m.overall_score}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800/90 glass-panel p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                      Recovery Requests
+                    </h2>
+                    <button
+                      onClick={() => setTab('tracking')}
+                      className="text-xs text-blue-600 dark:text-cyan-400 hover:underline"
+                    >
+                      Track QR Passes
+                    </button>
+                  </div>
+                  {(data?.recoveryRequests || []).length === 0 ? (
+                    <p className="text-xs text-slate-500 py-4">
+                      No active recovery appointments. Verified claims appear here with QR pickup passes.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {(data?.recoveryRequests || []).slice(0, 3).map((rr) => (
+                        <div
+                          key={rr.id}
+                          onClick={() => setTab('matching')}
+                          className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-3 cursor-pointer hover:border-blue-400/50 transition-colors text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-white truncate">
+                              {rr.pickup_location}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                              PIN: {rr.handover_code} · {rr.status.replace(/_/g, ' ')}
+                            </p>
+                          </div>
+                          <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
+                            {rr.scheduled_at ? new Date(rr.scheduled_at).toLocaleDateString() : 'Schedule'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {/* Recent Activity Ledger */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-6">
                 <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-4">
@@ -897,6 +1067,16 @@ export function WorkspaceLayout({
               <VisualSearchView
                 initialQuery={visualSearchSeed}
                 onGoToReportLost={() => setTab('report-lost')}
+              />
+            )}
+
+            {tab === 'discover' && (
+              <FoundDiscoveryView
+                myLostItems={data?.lostItems || []}
+                onClaimInitiated={() => {
+                  void loadDashboard();
+                  setTab('matching');
+                }}
               />
             )}
 
@@ -988,6 +1168,138 @@ export function WorkspaceLayout({
             {tab === 'campus' && <CampusIntelligenceView />}
             {tab === 'admin' && <AdminDashboardView />}
           </Suspense>
+
+          {tab === 'profile' && (
+            <div className="max-w-2xl space-y-6">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <UserIcon className="w-6 h-6 text-blue-600 dark:text-cyan-400" />
+                  Profile &amp; Contact Settings
+                </h1>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  Manage your campus profile details and preferred recovery contact channel in PostgreSQL.
+                </p>
+              </div>
+
+              {profileError && (
+                <div className="p-4 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+                  {profileError}
+                </div>
+              )}
+
+              {profileNotice && (
+                <div className="p-4 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{profileNotice}</span>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleSaveProfile}
+                className="rounded-2xl border border-slate-200 dark:border-slate-800/90 glass-panel p-6 space-y-4 text-xs"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      value={profName}
+                      onChange={(e) => setProfName(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Email Address (Verified)
+                    </label>
+                    <input
+                      type="email"
+                      disabled
+                      value={profile?.email || user?.email || ''}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-500 cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Department / Campus Unit
+                    </label>
+                    <input
+                      type="text"
+                      value={profDept}
+                      onChange={(e) => setProfDept(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Primary Campus Zone
+                    </label>
+                    <select
+                      value={profZone}
+                      onChange={(e) => setProfZone(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white"
+                    >
+                      {CAMPUS_ZONES.map((z) => (
+                        <option key={z.name} value={z.name}>
+                          {z.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Phone (Optional)
+                    </label>
+                    <input
+                      type="tel"
+                      value={profPhone}
+                      onChange={(e) => setProfPhone(e.target.value)}
+                      placeholder="+1 (555) 000-0000"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Preferred Contact Method
+                    </label>
+                    <select
+                      value={profPref}
+                      onChange={(e) => setProfPref(e.target.value as 'in_app' | 'email' | 'phone')}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/90 text-slate-900 dark:text-white"
+                    >
+                      <option value="in_app">In-App Relay (Private)</option>
+                      <option value="email">Campus Email</option>
+                      <option value="phone">Phone / SMS</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex items-center justify-between">
+                  <span className="font-mono text-[11px] text-slate-500">
+                    Role: <strong className="uppercase text-slate-900 dark:text-white">{profile?.role || 'student'}</strong>
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 text-white font-semibold text-xs disabled:opacity-50"
+                  >
+                    {savingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {savingProfile ? 'Saving...' : 'Save Profile Settings'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </main>
       </div>
     </div>

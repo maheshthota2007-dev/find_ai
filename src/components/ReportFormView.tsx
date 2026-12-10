@@ -73,6 +73,7 @@ export function ReportFormView({ mode, onCompleted }: ReportFormViewProps) {
 
   const [uploadedImages, setUploadedImages] = useState<ItemImage[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [stageState, setStageState] = useState<Record<string, MatchingStageEvent>>({});
   const [error, setError] = useState<string | null>(null);
@@ -87,18 +88,28 @@ export function ReportFormView({ mode, onCompleted }: ReportFormViewProps) {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  async function uploadFiles(fileList: FileList | File[]) {
+    const allowed = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const incoming = Array.from(fileList).slice(0, 4 - uploadedImages.length);
+    if (incoming.length === 0) return;
+
+    for (const f of incoming) {
+      if (!allowed.has(f.type)) {
+        setError(`Unsupported image format (${f.name}). Use JPEG, PNG, or WebP.`);
+        return;
+      }
+      if (f.size > 5 * 1024 * 1024) {
+        setError(`File ${f.name} exceeds the 5MB upload limit.`);
+        return;
+      }
+    }
+
     setError(null);
     setUploading(true);
-
     try {
       const formData = new FormData();
       formData.append('itemType', mode);
-      Array.from(files)
-        .slice(0, 4 - uploadedImages.length)
-        .forEach((f) => formData.append('files', f));
+      incoming.forEach((f) => formData.append('files', f));
 
       const res = await apiRequest<{ images: ItemImage[] }>('/storage/upload', {
         method: 'POST',
@@ -110,7 +121,23 @@ export function ReportFormView({ mode, onCompleted }: ReportFormViewProps) {
       setError(err instanceof Error ? err.message : 'Image upload failed.');
     } finally {
       setUploading(false);
-      e.target.value = '';
+    }
+  }
+
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    if (e.target.files) {
+      await uploadFiles(e.target.files);
+    }
+    e.target.value = '';
+  }
+
+  async function handleDropUpload(e: React.DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (uploading || uploadedImages.length >= 4) return;
+    if (e.dataTransfer.files?.length) {
+      await uploadFiles(e.dataTransfer.files);
     }
   }
 
@@ -736,14 +763,26 @@ export function ReportFormView({ mode, onCompleted }: ReportFormViewProps) {
             ))}
 
             {uploadedImages.length < 4 && (
-              <label className="aspect-square rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-cyan-400 flex flex-col items-center justify-center gap-2 cursor-pointer text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-cyan-400 transition-colors">
+              <label
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDropUpload}
+                className={`aspect-square rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-2 cursor-pointer transition-all px-2 text-center ${
+                  dragActive
+                    ? 'border-cyan-400 bg-cyan-500/10 text-cyan-300'
+                    : 'border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-cyan-400 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-cyan-400'
+                }`}
+              >
                 {uploading ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
                 ) : (
                   <ImagePlus className="w-5 h-5" />
                 )}
                 <span className="text-xs font-medium">
-                  {uploading ? 'Uploading...' : 'Add Photo'}
+                  {uploading ? 'Uploading...' : dragActive ? 'Drop Photo' : 'Add or Drop Photo'}
                 </span>
                 <input
                   type="file"

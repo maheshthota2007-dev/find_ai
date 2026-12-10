@@ -3288,6 +3288,202 @@ function createApiRouter() {
       }
     });
   });
+  router.get("/found-items", requireAuth, async (req, res) => {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.status(503).json({ error: "Supabase server credentials are not configured." });
+      return;
+    }
+    const q = String(req.query.q || "").trim().toLowerCase();
+    const category = String(req.query.category || "All");
+    const location = String(req.query.location || "All");
+    const dateRange = String(req.query.dateRange || "all");
+    const sort = String(req.query.sort || "newest");
+    const limit = Math.min(48, Math.max(1, Number(req.query.limit || 12)));
+    const offset = Math.max(0, Number(req.query.offset || 0));
+    let query = admin.from("found_items").select(
+      "id, user_id, institution_id, item_name, category, description, brand, color, visible_condition, safe_storage_location, found_location, location_zone, found_at, contact_preference, status, is_high_value, created_at, updated_at"
+    ).in("status", ["submitted", "analyzing", "matched", "unclaimed"]);
+    if (category && category !== "All") {
+      query = query.eq("category", category);
+    }
+    if (location && location !== "All") {
+      query = query.eq("location_zone", location);
+    }
+    if (dateRange === "24h" || dateRange === "7d" || dateRange === "30d") {
+      const days = dateRange === "24h" ? 1 : dateRange === "7d" ? 7 : 30;
+      const sinceIso = new Date(Date.now() - days * 864e5).toISOString();
+      query = query.gte("found_at", sinceIso);
+    }
+    const { data: rows, error } = await query.order(sort === "name" ? "item_name" : "found_at", {
+      ascending: sort === "oldest" || sort === "name"
+    }).limit(200);
+    if (error) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    let filtered = rows || [];
+    if (q) {
+      filtered = filtered.filter((item) => {
+        const hay = `${item.item_name} ${item.category} ${item.description} ${item.brand || ""} ${item.color || ""} ${item.location_zone} ${item.found_location}`.toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    const total = filtered.length;
+    const paged = filtered.slice(offset, offset + limit);
+    const uid = req.authUser.id;
+    const isAdmin = req.authUser.role === "admin";
+    const pagedIds = paged.map((p) => p.id);
+    const authorizedFoundIds = /* @__PURE__ */ new Set();
+    if (!isAdmin && pagedIds.length > 0) {
+      const [{ data: myLost }, { data: matchRows }] = await Promise.all([
+        admin.from("lost_items").select("id").eq("user_id", uid),
+        admin.from("ai_matches").select("lost_item_id, found_item_id").in("found_item_id", pagedIds)
+      ]);
+      const myLostSet = new Set((myLost || []).map((l) => l.id));
+      for (const m of matchRows || []) {
+        if (myLostSet.has(m.lost_item_id)) {
+          authorizedFoundIds.add(m.found_item_id);
+        }
+      }
+    }
+    let imagesByFound = {};
+    if (pagedIds.length > 0) {
+      const { data: imgs } = await admin.from("item_images").select("id, found_item_id, uploader_id, storage_bucket, storage_path, mime_type, size_bytes, is_primary, created_at").in("found_item_id", pagedIds);
+      for (const img of imgs || []) {
+        const fid = String(img.found_item_id || "");
+        if (!fid) continue;
+        const canView = isAdmin || img.uploader_id === uid || authorizedFoundIds.has(fid);
+        let signedUrl = null;
+        if (canView) {
+          const { data: signed } = await admin.storage.from(img.storage_bucket).createSignedUrl(img.storage_path, 3600);
+          signedUrl = signed?.signedUrl || null;
+        }
+        if (!imagesByFound[fid]) imagesByFound[fid] = [];
+        imagesByFound[fid].push({ ...img, signed_url: signedUrl });
+      }
+    }
+    res.json({
+      items: paged.map((item) => ({
+        ...item,
+        images: imagesByFound[item.id] || []
+      })),
+      total,
+      hasMore: offset + paged.length < total
+    });
+  });
+  router.post(
+    "/found-items/:foundItemId/claim",
+    rateLimit(10, 6e4),
+    requireAuth,
+    async (req, res) => {
+      const admin = getSupabaseAdmin();
+      if (!admin) {
+        res.status(503).json({ error: "Supabase server credentials are not configured." });
+        return;
+      }
+      const { foundItemId } = req.params;
+      const { lost_item_id, claim_note } = req.body || {};
+      const { data: foundItem } = await admin.from("found_items").select("*").eq("id", foundItemId).maybeSingle();
+      if (!foundItem) {
+        res.status(404).json({ error: "Found item not found." });
+        return;
+      }
+      if (foundItem.user_id === req.authUser.id) {
+        res.status(400).json({ error: "You cannot file an ownership claim on an item you reported as found." });
+        return;
+      }
+      let lostItem = null;
+      if (lost_item_id) {
+        const { data: existingLost } = await admin.from("lost_items").select("*").eq("id", lost_item_id).eq("user_id", req.authUser.id).maybeSingle();
+        if (!existingLost) {
+          res.status(404).json({ error: "Selected lost report was not found in your account." });
+          return;
+        }
+        lostItem = existingLost;
+      } else {
+        const noteText = String(claim_note || "").trim();
+        if (noteText.length < 10) {
+          res.status(400).json({
+            error: "Select one of your lost reports or enter at least 10 characters describing your lost item to start verification."
+          });
+          return;
+        }
+        const { data: createdLost, error: lostErr } = await admin.from("lost_items").insert({
+          user_id: req.authUser.id,
+          item_name: foundItem.item_name,
+          category: foundItem.category,
+          description: noteText,
+          brand: foundItem.brand || null,
+          color: foundItem.color || null,
+          last_seen_location: foundItem.found_location,
+          location_zone: foundItem.location_zone,
+          latitude: foundItem.latitude,
+          longitude: foundItem.longitude,
+          lost_at: foundItem.found_at,
+          contact_preference: "in_app",
+          is_high_value: Boolean(foundItem.is_high_value),
+          status: "verification_pending"
+        }).select("*").single();
+        if (lostErr || !createdLost) {
+          res.status(400).json({ error: lostErr?.message || "Could not initiate claim report." });
+          return;
+        }
+        lostItem = createdLost;
+      }
+      if (!lostItem) {
+        res.status(400).json({ error: "Unable to resolve lost item record." });
+        return;
+      }
+      const lostId = String(lostItem.id);
+      const { data: existingMatch } = await admin.from("ai_matches").select("*").eq("lost_item_id", lostId).eq("found_item_id", foundItem.id).maybeSingle();
+      let matchRow = existingMatch;
+      if (!matchRow) {
+        const { data: createdMatch, error: mErr } = await admin.from("ai_matches").insert({
+          lost_item_id: lostId,
+          found_item_id: foundItem.id,
+          overall_score: 65,
+          description_similarity: 65,
+          category_score: 100,
+          location_score: 80,
+          time_score: 80,
+          confidence_level: "medium",
+          explanation: "User-initiated claim from Found Item Discovery; pending Agent 3 blind ownership verification.",
+          status: "verification_requested",
+          created_by_agent: "ownership_verification"
+        }).select("*").single();
+        if (mErr || !createdMatch) {
+          res.status(400).json({ error: mErr?.message || "Could not create match record." });
+          return;
+        }
+        matchRow = createdMatch;
+      } else {
+        await admin.from("ai_matches").update({ status: "verification_requested" }).eq("id", matchRow.id);
+      }
+      const generated = await generateVerificationQuestions(admin, {
+        matchId: matchRow.id,
+        lostItem,
+        foundItem
+      });
+      await Promise.all([
+        admin.from("lost_items").update({ status: "verification_pending" }).eq("id", lostId),
+        admin.from("found_items").update({ status: "verification_pending" }).eq("id", foundItem.id),
+        admin.from("notifications").insert({
+          user_id: foundItem.user_id,
+          title: "Ownership claim initiated",
+          message: `A user requested ownership verification for "${foundItem.item_name}".`,
+          type: "verification_request",
+          related_match_id: matchRow.id,
+          related_item_id: foundItem.id
+        })
+      ]);
+      res.status(201).json({
+        matchId: matchRow.id,
+        questionId: generated.questionRecordId,
+        questions: generated.questions
+      });
+    }
+  );
   router.get("/admin/overview", requireAdmin, async (_req, res) => {
     const admin = getSupabaseAdmin();
     if (!admin) {
@@ -3300,20 +3496,24 @@ function createApiRouter() {
       foundRes,
       matchesRes,
       verifRes,
+      recoveryReqRes,
       recoveriesRes,
+      activityRes,
       auditRes,
       configRes
     ] = await Promise.all([
       admin.from("profiles").select("*").order("created_at", { ascending: false }),
-      admin.from("lost_items").select("*").order("created_at", { ascending: false }).limit(50),
-      admin.from("found_items").select("*").order("created_at", { ascending: false }).limit(50),
-      admin.from("ai_matches").select("*").order("created_at", { ascending: false }).limit(50),
-      admin.from("verification_responses").select("*").order("created_at", { ascending: false }).limit(50),
-      admin.from("recovery_records").select("*").order("returned_at", { ascending: false }).limit(50),
-      admin.from("admin_audit_logs").select("*").order("created_at", { ascending: false }).limit(50),
+      admin.from("lost_items").select("*").order("created_at", { ascending: false }).limit(60),
+      admin.from("found_items").select("*").order("created_at", { ascending: false }).limit(60),
+      admin.from("ai_matches").select("*").order("created_at", { ascending: false }).limit(60),
+      admin.from("verification_responses").select("*").order("created_at", { ascending: false }).limit(60),
+      admin.from("recovery_requests").select("*").order("created_at", { ascending: false }).limit(60),
+      admin.from("recovery_records").select("*").order("returned_at", { ascending: false }).limit(60),
+      admin.from("activity_logs").select("*").order("created_at", { ascending: false }).limit(60),
+      admin.from("admin_audit_logs").select("*").order("created_at", { ascending: false }).limit(60),
       admin.from("matching_config").select("*").eq("id", "default").maybeSingle()
     ]);
-    const adminErr = usersRes.error || lostRes.error || foundRes.error || matchesRes.error || verifRes.error || recoveriesRes.error || auditRes.error || configRes.error;
+    const adminErr = usersRes.error || lostRes.error || foundRes.error || matchesRes.error || verifRes.error || recoveryReqRes.error || recoveriesRes.error || activityRes.error || auditRes.error || configRes.error;
     if (adminErr) {
       res.status(500).json({ error: `Admin query failed: ${adminErr.message}` });
       return;
@@ -3323,10 +3523,15 @@ function createApiRouter() {
     const found = foundRes.data;
     const matches = matchesRes.data;
     const verifications = verifRes.data;
+    const recoveryRequests = recoveryReqRes.data;
     const recoveries = recoveriesRes.data;
+    const activities = activityRes.data;
     const auditLogs = auditRes.data;
     const matchingConfig = configRes.data;
     const unclaimedCount = (found || []).filter((f) => f.status === "unclaimed").length;
+    const pendingRecoveries = (recoveryRequests || []).filter(
+      (r) => !["completed", "cancelled"].includes(r.status)
+    ).length;
     const suspiciousCount = (verifications || []).filter(
       (v) => v.status === "flagged_suspicious" || v.status === "escalated"
     ).length;
@@ -3336,6 +3541,7 @@ function createApiRouter() {
         totalLost: (lost || []).length,
         totalFound: (found || []).length,
         successfulRecoveries: (recoveries || []).length,
+        pendingRecoveries,
         unclaimedItems: unclaimedCount,
         suspiciousOrEscalated: suspiciousCount,
         totalMatches: (matches || []).length
@@ -3343,7 +3549,11 @@ function createApiRouter() {
       users: users || [],
       lostItems: lost || [],
       foundItems: found || [],
+      matches: matches || [],
       verifications: verifications || [],
+      recoveryRequests: recoveryRequests || [],
+      recoveries: recoveries || [],
+      activities: activities || [],
       auditLogs: auditLogs || [],
       matchingConfig: matchingConfig || {
         weight_image: 0.35,
@@ -3485,6 +3695,46 @@ function createApiRouter() {
       new_state: data
     });
     res.json({ matchingConfig: data });
+  });
+  router.patch("/admin/items/:itemType/:itemId/status", requireAdmin, async (req, res) => {
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.status(503).json({ error: "Supabase server credentials are not configured." });
+      return;
+    }
+    const { itemType, itemId } = req.params;
+    const { status } = req.body || {};
+    if (!["lost", "found"].includes(itemType)) {
+      res.status(400).json({ error: "Invalid item type." });
+      return;
+    }
+    const allowedLost = ["submitted", "analyzing", "matched", "verification_pending", "verified", "recovery_scheduled", "returned", "closed"];
+    const allowedFound = ["submitted", "analyzing", "matched", "verification_pending", "verified", "recovery_scheduled", "returned", "unclaimed", "closed"];
+    const valid = itemType === "lost" ? allowedLost.includes(status) : allowedFound.includes(status);
+    if (!valid) {
+      res.status(400).json({ error: "Invalid status for item type." });
+      return;
+    }
+    const table = itemType === "lost" ? "lost_items" : "found_items";
+    const { data: prev } = await admin.from(table).select("status").eq("id", itemId).maybeSingle();
+    if (!prev) {
+      res.status(404).json({ error: "Item not found." });
+      return;
+    }
+    const { data: updated, error } = await admin.from(table).update({ status }).eq("id", itemId).select("*").single();
+    if (error) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    await admin.from("admin_audit_logs").insert({
+      admin_id: req.authUser.id,
+      action: `update_${itemType}_status`,
+      target_table: table,
+      target_id: itemId,
+      previous_state: prev,
+      new_state: { status }
+    });
+    res.json({ item: updated });
   });
   return router;
 }

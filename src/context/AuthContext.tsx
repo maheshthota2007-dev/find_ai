@@ -17,8 +17,10 @@ interface AuthContextValue {
   checkingHealth: boolean;
   loading: boolean;
   processingOAuthCallback: boolean;
+  isPasswordRecovery: boolean;
   authError: string | null;
   clearAuthError: () => void;
+  clearPasswordRecovery: () => void;
   setAuthError: (message: string | null) => void;
   refreshProfile: () => Promise<void>;
   refreshHealth: () => Promise<void>;
@@ -35,8 +37,10 @@ const AuthContext = createContext<AuthContextValue>({
   checkingHealth: false,
   loading: true,
   processingOAuthCallback: false,
+  isPasswordRecovery: false,
   authError: null,
   clearAuthError: () => {},
+  clearPasswordRecovery: () => {},
   setAuthError: () => {},
   refreshProfile: async () => {},
   refreshHealth: async () => {},
@@ -80,6 +84,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       typeof window !== 'undefined' &&
       window.location.pathname.replace(/\/+$/, '') === '/auth/callback',
   );
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      (window.location.search.includes('type=recovery') ||
+        window.location.hash.includes('type=recovery')),
+  );
   const [authError, setAuthError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
@@ -89,6 +99,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
+  }, []);
+
+  const clearPasswordRecovery = useCallback(() => {
+    setIsPasswordRecovery(false);
   }, []);
 
   useEffect(() => {
@@ -250,8 +264,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Register listener synchronously before or immediately with getSession;
         // callback remains strictly synchronous (never awaits Supabase/fetch inside auth lock)
-        const authListener = supabase.auth.onAuthStateChange((_event, nextSession) => {
+        const authListener = supabase.auth.onAuthStateChange((event, nextSession) => {
           if (!active) return;
+          if (event === 'PASSWORD_RECOVERY' && mountedRef.current) {
+            setIsPasswordRecovery(true);
+          }
           applySession(nextSession);
         });
 
@@ -323,6 +340,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setSession(null);
       setProfile(null);
+      setIsPasswordRecovery(false);
       setAuthError(null);
     }
   }, []);
@@ -339,8 +357,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         checkingHealth,
         loading,
         processingOAuthCallback,
+        isPasswordRecovery,
         authError,
         clearAuthError,
+        clearPasswordRecovery,
         setAuthError,
         refreshProfile,
         refreshHealth,
